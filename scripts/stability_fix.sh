@@ -1,16 +1,19 @@
 #!/bin/sh
-# stability_fix.sh —— 小智/小乐音箱 Muse 移植的稳定性综合修复
+# stability_fix.sh —— 小智/小乐音箱 Muse 移植的稳定性修复
 #
-# 一次性解决四个问题（按根因优先级）：
-#   ① 内存耗尽 → OOM 崩溃 / SSH 僵死（核心）
-#   ② 语音 turn 偶发超时
-#   ③ ONNX Runtime 推理崩溃（无法根治，通过减少崩溃触发缓解）
-#   ④ DNS 被 dhcpcd 重置
+# 修复两个实际问题：
+#   ① 语音 turn 偶发超时（代理节点 WebSocket 抖动导致 40s 内未回复）
+#   ② DNS 被 dhcpcd 重置（导致 Muse API 域名解析失败）
+#
+# 关于内存与蓝牙（重要勘误）：
+#   - muse_voice.py 占 ~71MB 是内存主体，但它必须加载 sherpa-onnx 模型，无法再省。
+#   - bluetoothd 实际只占 ~1.5MB，【不需要停】。蓝牙音箱功能应保留。
+#   - 设备内存不足时靠 S99speaker.sh supervisor 兜底重启即可恢复。
 #
 # 用法（在设备上，root）：
 #   sh /userdata/musegadget/stability_fix.sh
 #
-# 建议执行后物理重启一次，让所有改动生效。
+# 建议执行后物理重启一次，让 DNS 固化在每次开机都生效。
 
 D=/userdata/musegadget
 LOG="$D/stability_fix.log"
@@ -19,59 +22,9 @@ exec >"$LOG" 2>&1
 echo "=== stability_fix $(date -u) ==="
 
 # ------------------------------------------------------------------
-# ① 内存优化：语音模式下停掉 bluetoothd
-#    方式：生成一个独立的 boot-hook 片段，让 wrapper 在启动 muse_voice.py
-#    之前 source 它。这样不依赖 sed 多行注入（BusyBox sed 兼容性问题）。
+# ① 语音 turn 超时：40s → 60s
 # ------------------------------------------------------------------
-echo "--- [1/4] 语音模式停 bluetoothd ---"
-
-HOOK="$D/boot_hook.sh"
-cat > "$HOOK" <<'EOF'
-#!/bin/sh
-# stability_fix boot hook: stop bluetoothd in voice mode.
-# BLE is only needed at pairing time; muse_voice.py does NOT use bluetooth.
-if [ -f /userdata/musegadget/autoboot_muse ]; then
-    killall bluetoothd 2>/dev/null
-    sleep 1
-    killall bluetoothd 2>/dev/null
-    echo "muse_boot: bluetoothd stopped (stability_fix)" >> /userdata/musegadget/stability_fix.log 2>/dev/null
-    # also pin DNS on every boot
-    printf 'nameserver 8.8.8.8\nnameserver 223.5.5.5\n' > /etc/resolv.conf 2>/dev/null
-fi
-EOF
-chmod +x "$HOOK"
-echo "  wrote $HOOK"
-
-# 在 wrapper 里注入一行 source（如果还没有）
-WRAP=/oem/bin/speaker_app
-if [ -f "$WRAP" ]; then
-    if ! grep -q "boot_hook.sh" "$WRAP" 2>/dev/null; then
-        # 在「# 4. Run Muse voice daemon」这一行之前插入 source
-        # 用 sed 按行号替换：找到 marker 行，在其前插一行
-        MARK=$(grep -n '# 4. Run Muse voice daemon' "$WRAP" | head -1 | cut -d: -f1)
-        if [ -n "$MARK" ]; then
-            sed -i "${MARK}i\\. /userdata/musegadget/boot_hook.sh" "$WRAP"
-            echo "  wrapper: injected '. /userdata/musegadget/boot_hook.sh' before line $MARK"
-        else
-            echo "  WARN: wrapper marker not found; manual inject needed"
-        fi
-    else
-        echo "  wrapper: already has boot_hook.sh (skip)"
-    fi
-else
-    echo "  WARN: $WRAP not found"
-fi
-
-# 本次立即生效：停掉正在跑的 bluetoothd
-if pidof bluetoothd >/dev/null 2>&1; then
-    killall bluetoothd 2>/dev/null
-    echo "  killed running bluetoothd now"
-fi
-
-# ------------------------------------------------------------------
-# ② 语音 turn 超时：40s → 60s
-# ------------------------------------------------------------------
-echo "--- [2/4] 语音回复超时 40s -> 60s ---"
+echo "--- [1/2] 语音回复超时 40s -> 60s ---"
 VOICE="$D/muse_voice.py"
 if [ -f "$VOICE" ]; then
     if grep -q "wait_timeout_s: float = 40.0" "$VOICE"; then
@@ -87,24 +40,49 @@ else
 fi
 
 # ------------------------------------------------------------------
-# ③ ONNX 崩溃缓解：说明 + 确认 KWS 单线程配置
+# ② DNS 固化：8.8.8.8 / 223.5.5.5，且开机自动重新写入
 # ------------------------------------------------------------------
-echo "--- [3/4] ONNX/KWS 配置确认 ---"
-if [ -f "$VOICE" ]; then
-    echo "  $(grep -o -- '--kws-threads[^,]*default=[0-9]*' "$VOICE" | head -1)"
-    echo "  $(grep -o -- '--kws-max-active[^,]*default=[0-9]*' "$VOICE" | head -1)"
-fi
-echo "  ONNX GetElementType 崩溃来自原厂只读 sherpa 库/模型版本不匹配，"
-echo "  设备端无法根治；内存充足后崩溃会显著减少，supervisor 会兜底重启。"
+echo "--- [2/2] 固化 DNS ---"
 
-# ------------------------------------------------------------------
-# ④ DNS 固化（本次立即生效）
-# ------------------------------------------------------------------
-echo "--- [4/4] 固化 DNS ---"
-printf 'nameserver 8.8.8.8\nnameserver 223.5.5.5\n' > /etc/resolv.conf 2>/dev/null || echo "  WARN: /etc/resolv.conf 不可写"
+# 本次立即生效
+DNS1="8.8.8.8"
+DNS2="223.5.5.5"
+printf 'nameserver %s\nnameserver %s\n' "$DNS1" "$DNS2" > /etc/resolv.conf 2>/dev/null \
+    || echo "  WARN: /etc/resolv.conf 不可写"
+
+# 开机自动固化：生成 boot-hook，让 wrapper 每次开机 source 它
+HOOK="$D/boot_hook.sh"
+cat > "$HOOK" <<'EOF'
+#!/bin/sh
+# stability_fix boot hook: pin DNS on every boot (dhcpcd rewrites /etc/resolv.conf)
+if [ -f /userdata/musegadget/autoboot_muse ]; then
+    printf 'nameserver 8.8.8.8\nnameserver 223.5.5.5\n' > /etc/resolv.conf 2>/dev/null
+fi
+EOF
+chmod +x "$HOOK"
+echo "  wrote $HOOK (DNS pin only, keeps bluetooth intact)"
+
+WRAP=/oem/bin/speaker_app
+if [ -f "$WRAP" ]; then
+    if ! grep -q "boot_hook.sh" "$WRAP" 2>/dev/null; then
+        MARK=$(grep -n '# 4. Run Muse voice daemon' "$WRAP" | head -1 | cut -d: -f1)
+        if [ -n "$MARK" ]; then
+            sed -i "${MARK}i\\. /userdata/musegadget/boot_hook.sh" "$WRAP"
+            echo "  wrapper: injected '. /userdata/musegadget/boot_hook.sh' before line $MARK"
+        else
+            echo "  WARN: wrapper marker not found; manual inject needed"
+        fi
+    else
+        echo "  wrapper: already has boot_hook.sh (skip)"
+    fi
+else
+    echo "  WARN: $WRAP not found"
+fi
+
 echo "  current /etc/resolv.conf:"
 cat /etc/resolv.conf 2>/dev/null
 
 echo ""
 echo "=== stability_fix done ==="
-echo "提示：建议物理断电重启一次，让 wrapper 注入 + 停 bluetoothd 全部生效。"
+echo "提示：建议物理断电重启一次，让 DNS 固化 hook 生效。"
+echo "注意：本脚本已修正——不再停 bluetoothd（它只占 ~1.5MB，蓝牙音箱功能应保留）。"
