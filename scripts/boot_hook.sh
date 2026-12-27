@@ -5,7 +5,7 @@
 #   1) DNS 钉住公共 DNS（防 dhcpcd 续约时覆盖 /tmp/resolv.conf）
 #   2) 内核 OOM 精准杀策略（oom_kill_allocating_task=1，保护语音主进程）
 #   3) 清理 /tmp 下的播放/下载残留（tmpfs 直接吃内存）
-#   4) 默认音量 8（/tmp/muse_volume + ALSA Master / DAC HPOUT）
+#   4) 默认音量 4（/tmp/muse_volume + ALSA DAC HPOUT，线性映射）
 #   5) 拉起统一自愈看门狗 watchdog.sh（单实例，避免双守护吃内存）
 #   6) 关闭 Muse 模式不需要的后台守护（bluealsa/adbd/lircd/irqbalance），
 #      保留 bluetoothd 供 BLE 配网、保留 powerkeyd 供物理按键
@@ -20,12 +20,11 @@ if [ -f /userdata/musegadget/autoboot_muse ]; then
     echo 1 > /proc/sys/vm/overcommit_memory 2>/dev/null
     rm -f /tmp/*.mp3 /tmp/dl*.py /tmp/playlist.sh /tmp/music.log 2>/dev/null
 
-    # 开机默认音量 8（tmpfs 重启会丢，这里固化）
-    echo 8 > /tmp/muse_volume 2>/dev/null
+    # 开机默认音量 4（tmpfs 重启会丢，这里固化；线性映射 4 -> HPOUT 1 = -37.5dB）
+    echo 4 > /tmp/muse_volume 2>/dev/null
     amixer -c 0 cset name='Speaker Switch' on >/dev/null 2>&1 || true
-    amixer -c 0 cset name='Master Playback Volume' 7,7 >/dev/null 2>&1 || true
-    amixer -c 0 cset name='DAC HPOUT Left Volume' 9 >/dev/null 2>&1 || true
-    amixer -c 0 cset name='DAC HPOUT Right Volume' 9 >/dev/null 2>&1 || true
+    amixer -c 0 cset name='DAC HPOUT Left Volume' 1 >/dev/null 2>&1 || true
+    amixer -c 0 cset name='DAC HPOUT Right Volume' 1 >/dev/null 2>&1 || true
 
     # Muse 语音模式不需要蓝牙音频(bluealsa，还会导致 ALSA PCM 报错刷屏)、
     # USB 调试(adbd)、红外(lircd)、多核 IRQ 均衡(irqbalance)；停掉省内存与 CPU 抖动。
