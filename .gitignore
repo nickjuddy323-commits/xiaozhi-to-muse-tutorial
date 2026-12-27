@@ -1,0 +1,23 @@
+# 敏感信息 —— 绝不提交
+pairing.json
+identity.json
+sdk_token
+*.pem
+wpa_supplicant.conf
+*.token
+*.key
+.env
+
+# 大文件 / 构建产物
+runtime.tar.gz
+*.so
+*.bin
+*.img
+bluetoothd-patched
+bluetoothd.orig
+
+# 临时文件
+*.pyc
+__pycache__/
+build/fix/
+.DS_Store
