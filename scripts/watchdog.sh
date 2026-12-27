@@ -15,6 +15,7 @@
 #   4) 日志  ：speaker_app.log / muse_voice.log 超过 256KB 就截断，防止写爆 /userdata
 #   5) 语音  ：muse_voice.py 意外退出时，由 supervisor 兜底（不重复拉起，避免双实例 OOM）
 #   6) 断联  ：muse_voice.log 超过 90s 无新增日志（云端会话静默卡死）时重启语音进程
+#   7) 静态IP：若存在 static_ip.conf，则钉住该 IP，防止 dhcpcd 续约导致地址漂移
 #
 # 用法：由 boot_hook.sh 在开机时用 nohup 后台拉起，全设备只需这一个守护。
 
@@ -24,6 +25,7 @@ LOG_SPEAKER=/userdata/speaker_app.log
 LOG_VOICE=/tmp/muse_voice.log
 LOG_MAX=262144   # 256KB
 VOICE_LOG_STALL=90   # 语音日志静默超过 90s 判定会话卡死
+STATIC_IP_CONF=/userdata/musegadget/static_ip.conf
 
 # 只在 Muse 语音模式（autoboot_muse 标志存在）下工作，避免影响原厂模式
 if [ ! -f /userdata/musegadget/autoboot_muse ]; then
@@ -131,6 +133,25 @@ while true; do
                     kill "$vpid" 2>/dev/null
                 fi
             fi
+        fi
+    fi
+
+    # ---- 8. 静态 IP 钉住（可选；配置文件存在才启用） ----
+    # 开机 wrapper 已设静态 IP，但 dhcpcd 续约/外部脚本偶发 flush 会让它漂移。
+    # 这里只在"实际 IP != 期望 IP"时才出手，正常情况零开销、不碰网络。
+    # 想恢复 DHCP：删掉 static_ip.conf 即可，watchdog 立即停止干预。
+    if [ -f "$STATIC_IP_CONF" ]; then
+        want=$(tr -d ' \r\n' < "$STATIC_IP_CONF" 2>/dev/null)
+        have=$(/sbin/ip -4 addr show wlan0 2>/dev/null | sed -n 's/.*inet \([0-9.]*\).*/\1/p' | head -n 1)
+        if [ -n "$want" ] && [ "$have" != "$want" ]; then
+            echo "[watchdog] restoring static IP $want (was ${have:-none})" >> "$LOG_VOICE" 2>/dev/null
+            gw=${want%.*}.1
+            killall dhcpcd >/dev/null 2>&1 || true
+            sleep 1
+            /sbin/ip -4 addr flush dev wlan0 2>/dev/null || true
+            /sbin/ip -4 addr add "${want}/24" dev wlan0 2>/dev/null || true
+            /sbin/ip link set wlan0 up >/dev/null 2>&1 || true
+            /sbin/ip route replace default via "$gw" 2>/dev/null || true
         fi
     fi
 
