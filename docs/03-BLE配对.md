@@ -70,7 +70,7 @@ sh /userdata/musegadget/pair.sh --timeout 600
   "refresh_token": "ABRA....",
   "token_type": "device",
   "node_id": "gadget-XXXX",
-  "preferred_vm_id": "e39c7325-...",
+  "preferred_vm_id": "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx",
   "api_url": "https://hatch-api.meta.ai",
   "noise_host": "hatch.metaaivm.com"
 }

@@ -1,0 +1,31 @@
+#!/bin/sh
+# boot_hook.sh —— 开机统一初始化（由 /oem/bin/speaker_app wrapper source）
+#
+# 只在 Muse 语音模式（autoboot_muse 标志存在）下执行，避免影响原厂模式：
+#   1) DNS 钉住公共 DNS（防 dhcpcd 续约时覆盖 /tmp/resolv.conf）
+#   2) 内核 OOM 精准杀策略（oom_kill_allocating_task=1，保护语音主进程）
+#   3) 清理 /tmp 下的播放/下载残留（tmpfs 直接吃内存）
+#   4) 默认音量 40（/tmp/muse_volume + ALSA Master / DAC HPOUT）
+#   5) 拉起统一自愈看门狗 watchdog.sh（单实例，避免双守护吃内存）
+#
+# 部署位置：/userdata/musegadget/boot_hook.sh
+# 调用方式：在 /oem/bin/speaker_app 的 `exec muse_voice.py` 之前加一行
+#           [ -f /userdata/musegadget/boot_hook.sh ] && . /userdata/musegadget/boot_hook.sh
+
+if [ -f /userdata/musegadget/autoboot_muse ]; then
+    printf 'nameserver 8.8.8.8\nnameserver 223.5.5.5\n' > /etc/resolv.conf 2>/dev/null
+    echo 1 > /proc/sys/vm/oom_kill_allocating_task 2>/dev/null
+    echo 1 > /proc/sys/vm/overcommit_memory 2>/dev/null
+    rm -f /tmp/*.mp3 /tmp/dl*.py /tmp/playlist.sh /tmp/music.log 2>/dev/null
+
+    # 开机默认音量 40（tmpfs 重启会丢，这里固化）
+    echo 40 > /tmp/muse_volume 2>/dev/null
+    amixer -c 0 cset name='Speaker Switch' on >/dev/null 2>&1 || true
+    amixer -c 0 cset name='Master Playback Volume' 39,39 >/dev/null 2>&1 || true
+    amixer -c 0 cset name='DAC HPOUT Left Volume' 16 >/dev/null 2>&1 || true
+    amixer -c 0 cset name='DAC HPOUT Right Volume' 16 >/dev/null 2>&1 || true
+
+    if ! pidof watchdog.sh >/dev/null 2>&1; then
+        nohup /userdata/musegadget/watchdog.sh >/dev/null 2>&1 &
+    fi
+fi

@@ -53,7 +53,12 @@
 │   ├── extract_audioop.sh       # 从 Docker 镜像提取被误删的 audioop 模块
 │   ├── fix_dns.sh               # 修复设备 DNS
 │   ├── setup_proxy.sh           # 配置设备走局域网代理（穿透 GFW）
-│   └── change_wakeword.sh       # 修改唤醒词
+│   ├── change_wakeword.sh       # 修改唤醒词
+│   ├── stability_fix.sh         # DNS 固化 + 超时加长（保留蓝牙）
+│   ├── dns_guard.sh             # DNS 守护（独立版，已被 watchdog 合并）
+│   ├── mem_guard.sh             # 内存守护（独立版，已被 watchdog 合并）
+│   ├── boot_hook.sh             # ★ 开机统一初始化（DNS/OOM/音量/看门狗）
+│   └── watchdog.sh              # ★ 统一自愈看门狗（孤儿巡检+内存+断联+DNS+日志）
 └── LICENSE
 ```
 
