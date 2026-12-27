@@ -7,6 +7,8 @@
 #   3) 清理 /tmp 下的播放/下载残留（tmpfs 直接吃内存）
 #   4) 默认音量 35（/tmp/muse_volume + ALSA Master / DAC HPOUT）
 #   5) 拉起统一自愈看门狗 watchdog.sh（单实例，避免双守护吃内存）
+#   6) 关闭 Muse 模式不需要的后台守护（bluealsa/adbd/lircd/irqbalance），
+#      保留 bluetoothd 供 BLE 配网、保留 powerkeyd 供物理按键
 #
 # 部署位置：/userdata/musegadget/boot_hook.sh
 # 调用方式：在 /oem/bin/speaker_app 的 `exec muse_voice.py` 之前加一行
@@ -24,6 +26,12 @@ if [ -f /userdata/musegadget/autoboot_muse ]; then
     amixer -c 0 cset name='Master Playback Volume' 34,34 >/dev/null 2>&1 || true
     amixer -c 0 cset name='DAC HPOUT Left Volume' 15 >/dev/null 2>&1 || true
     amixer -c 0 cset name='DAC HPOUT Right Volume' 15 >/dev/null 2>&1 || true
+
+    # Muse 语音模式不需要蓝牙音频(bluealsa，还会导致 ALSA PCM 报错刷屏)、
+    # USB 调试(adbd)、红外(lircd)、多核 IRQ 均衡(irqbalance)；停掉省内存与 CPU 抖动。
+    for svc in bluealsa usbdevice adbd lircd irqbalance; do
+        killall "$svc" >/dev/null 2>&1 || true
+    done
 
     if ! pidof watchdog.sh >/dev/null 2>&1; then
         nohup /userdata/musegadget/watchdog.sh >/dev/null 2>&1 &

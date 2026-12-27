@@ -14,8 +14,10 @@
 #   3) tmp   ：清理 Muse 下发放歌残留的 mp3/下载脚本（吃 tmpfs 内存）
 #   4) 日志  ：speaker_app.log / muse_voice.log 超过 256KB 就截断，防止写爆 /userdata
 #   5) 语音  ：muse_voice.py 意外退出时，由 supervisor 兜底（不重复拉起，避免双实例 OOM）
-#   6) 断联  ：muse_voice.log 超过 90s 无新增日志（云端会话静默卡死）时重启语音进程
-#   7) 静态IP：若存在 static_ip.conf，则钉住该 IP，防止 dhcpcd 续约导致地址漂移
+#   6) 孤儿  ：只保留 supervisor 子进程，温和 SIGTERM 多余/孤儿实例（防双实例吃满内存）
+#   7) 断联  ：muse_voice.log 超过 90s 无新增日志（云端会话静默卡死）时重启语音进程
+#   8) 静态IP：若存在 static_ip.conf，则钉住该 IP，防止 dhcpcd 续约导致地址漂移
+#   9) 内存泄漏：muse_voice.py RSS 超过 100MB 时温和重启，防连续对话累积耗尽内存
 #
 # 用法：由 boot_hook.sh 在开机时用 nohup 后台拉起，全设备只需这一个守护。
 
@@ -154,6 +156,24 @@ while true; do
             /sbin/ip route replace default via "$gw" 2>/dev/null || true
         fi
     fi
+
+    # ---- 9. 语音进程内存泄漏自愈 ----
+    # 连续多轮对话若让 muse_voice.py RSS 逼近物理内存上限（113MB、无 swap），
+    # 温和重启让 supervisor 拉起干净实例，避免内存耗尽导致 SSH/网络僵死。
+    for p in /proc/[0-9]*; do
+        [ -r "$p/cmdline" ] || continue
+        cmd=$(tr '\0' ' ' < "$p/cmdline" 2>/dev/null)
+        case "$cmd" in
+            *muse_voice.py*)
+                rss=$(awk '/VmRSS/{print $2}' "$p/status" 2>/dev/null)
+                if [ -n "$rss" ] && [ "$rss" -gt 102400 ]; then
+                    pid=${p#/proc/}
+                    echo "[watchdog] voice RSS ${rss}kB > 100MB, restarting" >> "$LOG_VOICE" 2>/dev/null
+                    kill "$pid" 2>/dev/null
+                fi
+                ;;
+        esac
+    done
 
     sleep 25
 done
